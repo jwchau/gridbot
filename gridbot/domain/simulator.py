@@ -6,10 +6,13 @@ from gridbot.domain.exceptions import (
     BoundaryBlockedError,
     InvalidPositionError,
     ObstacleBlockedError,
+    RoomConfigError,
 )
 from gridbot.domain.robot import Robot
 from gridbot.domain.room import Room
 from gridbot.domain.types import Command, Direction, Position
+
+_CARDINAL_DELTAS: tuple[tuple[int, int], ...] = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ class Simulator:
         self._room = room
         self._robot = Robot(start_position, start_direction)
         self._command_history: list[Command] = []
+        self._validate_not_surrounded()
 
     def execute(self, command: Command) -> None:
         if command is Command.LEFT:
@@ -88,6 +92,26 @@ class Simulator:
         commands = Command.from_string(s)
         self.execute_sequence(commands)
 
+    def add_obstacle(self, pos: Position) -> None:
+        """Add an obstacle to the room, subject to robot-aware safety checks.
+
+        Raises RoomConfigError if:
+          - pos is the robot's current position
+          - adding the obstacle would leave the robot with no passable neighbors
+          - pos is out of room bounds (delegated to Room)
+        """
+        if pos == self._robot.position:
+            raise RoomConfigError(
+                f"Cannot place obstacle at {pos}: robot is currently at that position"
+            )
+        self._room.add_obstacle(pos)  # raises RoomConfigError if out of bounds
+        if not self._has_passable_neighbor():
+            self._room.remove_obstacle(pos)  # undo before raising
+            raise RoomConfigError(
+                f"Cannot place obstacle at {pos}: robot at {self._robot.position} "
+                f"would have no valid moves remaining"
+            )
+
     def get_state(self) -> SimulatorState:
         return SimulatorState(
             robot=RobotState(
@@ -114,3 +138,26 @@ class Simulator:
             )
         self._robot = Robot(position, direction)
         self._command_history.clear()
+        self._validate_not_surrounded()
+
+    def _has_passable_neighbor(self) -> bool:
+        """Return True if at least one in-bounds neighbor cell is not an obstacle.
+
+        A robot with no in-bounds neighbors at all (e.g. a 1x1 room) is considered
+        valid — it is bounded by walls, not surrounded by obstacles.
+        """
+        in_bounds = [
+            self._robot.position + d
+            for d in _CARDINAL_DELTAS
+            if self._room.is_in_bounds(self._robot.position + d)
+        ]
+        if not in_bounds:
+            return True
+        return any(not self._room.is_obstacle(n) for n in in_bounds)
+
+    def _validate_not_surrounded(self) -> None:
+        if not self._has_passable_neighbor():
+            raise InvalidPositionError(
+                f"Position {self._robot.position} is surrounded by obstacles: "
+                f"robot has no valid moves"
+            )

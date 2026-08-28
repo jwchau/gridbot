@@ -6,6 +6,7 @@ from gridbot.domain.exceptions import (
     InvalidPositionError,
     MoveBlockedError,
     ObstacleBlockedError,
+    RoomConfigError,
 )
 from gridbot.domain.room import Room
 from gridbot.domain.simulator import Simulator
@@ -209,3 +210,82 @@ class TestImmutableRobot:
         robot_before = sim._robot
         sim.execute(Command.FORWARD)
         assert sim._robot is not robot_before
+
+
+class TestStartPositionNotSurrounded:
+    def test_surrounded_by_four_obstacles_raises(self):
+        r = Room(5, 5, obstacles={
+            Position(2, 1), Position(2, 3),
+            Position(1, 2), Position(3, 2),
+        })
+        with pytest.raises(InvalidPositionError):
+            Simulator(r, Position(2, 2), Direction.NORTH)
+
+    def test_three_obstacles_one_open_neighbor_is_valid(self):
+        r = Room(5, 5, obstacles={
+            Position(2, 1), Position(2, 3), Position(1, 2),
+            # (3, 2) is open
+        })
+        Simulator(r, Position(2, 2), Direction.NORTH)  # must not raise
+
+    def test_corner_both_in_bounds_neighbors_obstacles_raises(self):
+        r = Room(5, 5, obstacles={Position(1, 0), Position(0, 1)})
+        with pytest.raises(InvalidPositionError):
+            Simulator(r, Position(0, 0), Direction.NORTH)
+
+    def test_corner_one_open_in_bounds_neighbor_is_valid(self):
+        r = Room(5, 5, obstacles={Position(1, 0)})
+        Simulator(r, Position(0, 0), Direction.NORTH)  # must not raise
+
+    def test_one_by_one_room_is_valid(self):
+        # No in-bounds neighbors at all — not "surrounded by obstacles"
+        r = Room(1, 1)
+        Simulator(r, Position(0, 0), Direction.NORTH)  # must not raise
+
+    def test_reset_to_surrounded_position_raises(self, sim):
+        r = Room(5, 5, obstacles={
+            Position(2, 1), Position(2, 3),
+            Position(1, 2), Position(3, 2),
+        })
+        s = Simulator(r, Position(0, 0), Direction.EAST)
+        with pytest.raises(InvalidPositionError):
+            s.reset(Position(2, 2), Direction.NORTH)
+
+
+class TestSimulatorAddObstacle:
+    def test_add_obstacle_at_robot_position_raises(self, sim):
+        with pytest.raises(RoomConfigError):
+            sim.add_obstacle(Position(0, 0))
+
+    def test_add_obstacle_that_would_surround_robot_raises(self):
+        r = Room(5, 5, obstacles={
+            Position(2, 1), Position(1, 2), Position(2, 3),
+            # (3, 2) east is the last open neighbor
+        })
+        s = Simulator(r, Position(2, 2), Direction.NORTH)
+        with pytest.raises(RoomConfigError):
+            s.add_obstacle(Position(3, 2))
+
+    def test_rejected_obstacle_not_persisted_in_room(self):
+        r = Room(5, 5, obstacles={
+            Position(2, 1), Position(1, 2), Position(2, 3),
+        })
+        s = Simulator(r, Position(2, 2), Direction.NORTH)
+        with pytest.raises(RoomConfigError):
+            s.add_obstacle(Position(3, 2))
+        assert not r.is_obstacle(Position(3, 2))
+
+    def test_add_valid_obstacle_far_from_robot_succeeds(self, sim):
+        sim.add_obstacle(Position(4, 4))
+        assert sim._room.is_obstacle(Position(4, 4))
+
+    def test_add_valid_neighbor_obstacle_with_other_open_neighbors_succeeds(self):
+        r = Room(5, 5)
+        s = Simulator(r, Position(2, 2), Direction.NORTH)
+        # Adding one neighbor still leaves 3 open — valid
+        s.add_obstacle(Position(2, 1))
+        assert r.is_obstacle(Position(2, 1))
+
+    def test_add_obstacle_out_of_bounds_raises(self, sim):
+        with pytest.raises(RoomConfigError):
+            sim.add_obstacle(Position(99, 99))
