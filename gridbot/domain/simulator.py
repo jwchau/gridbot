@@ -37,8 +37,9 @@ class Simulator:
     successful commands in history. This preserves the invariant that
     history == what actually happened.
 
-    MVP note: state is mutated in place. For the immutable production upgrade,
-    execute() should return a new Simulator instance (see design doc).
+    Each call to execute() stores a newly constructed Robot — no Robot state
+    is mutated in place. Simulator itself remains mutable (see design doc for
+    the next step: execute() returning a new Simulator instance).
     """
 
     def __init__(
@@ -58,9 +59,9 @@ class Simulator:
 
     def execute(self, command: Command) -> None:
         if command is Command.LEFT:
-            self._robot.turn_left()
+            self._robot = self._robot.turn_left()
         elif command is Command.RIGHT:
-            self._robot.turn_right()
+            self._robot = self._robot.turn_right()
         else:
             next_pos = self._robot.next_position()
             if not self._room.is_in_bounds(next_pos):
@@ -73,7 +74,7 @@ class Simulator:
                     f"Move FORWARD blocked: {next_pos} is an obstacle",
                     attempted_position=next_pos,
                 )
-            self._robot._move_to(next_pos)
+            self._robot = self._robot._move_to(next_pos)
 
         self._command_history.append(command)
 

@@ -1,40 +1,31 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from gridbot.domain.types import Direction, Position
 
 
+@dataclass(frozen=True)
 class Robot:
-    """Represents a robot with a mutable position and direction.
+    """Immutable robot value object — position and direction cannot be changed in place.
 
+    All state-changing methods return a new Robot instance; the original is
+    untouched. Simulator is responsible for storing the returned instance.
     Validation is the Simulator's responsibility — Robot never checks room rules.
-    _move_to is intentionally private; only Simulator should call it.
-
-    MVP note: state is mutated in place. For the immutable production upgrade,
-    Robot becomes a frozen dataclass and Simulator constructs a new instance on
-    each state change (see design doc transition plan).
     """
 
-    def __init__(self, position: Position, direction: Direction) -> None:
-        self._position = position
-        self._direction = direction
+    position: Position
+    direction: Direction
 
-    @property
-    def position(self) -> Position:
-        return self._position
+    def turn_left(self) -> "Robot":
+        return Robot(self.position, self.direction.turn_left())
 
-    @property
-    def direction(self) -> Direction:
-        return self._direction
-
-    def turn_left(self) -> None:
-        self._direction = self._direction.turn_left()
-
-    def turn_right(self) -> None:
-        self._direction = self._direction.turn_right()
+    def turn_right(self) -> "Robot":
+        return Robot(self.position, self.direction.turn_right())
 
     def next_position(self) -> Position:
-        """Return the cell directly ahead without moving the robot."""
-        return self._position + self._direction.delta()
+        """Return the cell directly ahead without producing a new Robot."""
+        return self.position + self.direction.delta()
 
-    def _move_to(self, pos: Position) -> None:
-        self._position = pos
+    def _move_to(self, pos: Position) -> "Robot":
+        return Robot(pos, self.direction)

@@ -192,3 +192,20 @@ class TestReset:
         s = Simulator(room, Position(0, 0), Direction.EAST)
         with pytest.raises(InvalidPositionError):
             s.reset(Position(99, 99), Direction.NORTH)
+
+
+class TestImmutableRobot:
+    def test_execute_left_constructs_new_robot(self, sim):
+        robot_before = sim._robot
+        sim.execute(Command.LEFT)
+        assert sim._robot is not robot_before
+
+    def test_execute_right_constructs_new_robot(self, sim):
+        robot_before = sim._robot
+        sim.execute(Command.RIGHT)
+        assert sim._robot is not robot_before
+
+    def test_execute_forward_constructs_new_robot(self, sim):
+        robot_before = sim._robot
+        sim.execute(Command.FORWARD)
+        assert sim._robot is not robot_before
