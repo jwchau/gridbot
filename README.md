@@ -87,7 +87,7 @@ except ObstacleBlockedError as e:
 pytest --cov=gridbot --cov-report=term-missing
 ```
 
-113 tests, 100% coverage on the domain layer.
+136 tests, 100% coverage on the domain layer.
 
 ---
 
@@ -127,9 +127,13 @@ requirements.txt
 
 **`Room`** — holds dimensions and a `set[Position]` of obstacles (O(1) lookup). Constructor validates dimensions and obstacle placement. Exposes `is_in_bounds`, `is_obstacle`, `is_passable`. Subclass and override `is_passable()` to add new cell types (doors, traps, teleporters) without touching `Simulator`.
 
-**`Robot`** — mutable position and direction. Never validates; `Simulator` owns all room rules. `next_position()` computes the cell ahead without moving. `_move_to()` is private by convention.
+**`Robot` (frozen dataclass)** — immutable value object. `turn_left()`, `turn_right()`, and `_move_to()` each return a **new `Robot` instance**; the original is never modified. Never validates; `Simulator` owns all room rules. `next_position()` computes the cell ahead without producing a new Robot.
 
-**`Simulator`** — orchestrates `Room` and `Robot`. `execute()` raises `BoundaryBlockedError` or `ObstacleBlockedError` on a blocked forward move; turns always succeed. `command_history` only contains commands that were actually applied. `get_state()` returns a deep frozen `SimulatorState` snapshot safe to store or compare.
+**`Simulator`** — orchestrates `Room` and `Robot`. On every `execute()` call, `self._robot` is replaced with the newly constructed `Robot` returned by the turn/move methods — no in-place mutation. `execute()` raises `BoundaryBlockedError` or `ObstacleBlockedError` on a blocked forward move; turns always succeed. `command_history` only contains commands that were actually applied. `get_state()` returns a deep frozen `SimulatorState` snapshot safe to store or compare.
+
+Additional `Simulator` methods:
+- `add_obstacle(pos)` — robot-aware obstacle placement: raises `RoomConfigError` if `pos` is the robot's current cell, or if adding the obstacle would leave the robot with no passable in-bounds neighbors. Rolls back atomically on rejection (room is never left in an inconsistent state).
+- `reset(pos, direction)` — validates the new position is both passable and not surrounded before accepting it.
 
 ### Exception hierarchy
 
@@ -161,13 +165,13 @@ Origin `(0, 0)` is the **top-left** corner. `x` increases right, `y` increases d
 
 ### Immutable state
 
-Currently `Robot` mutates in place. The transition to a fully immutable design is low-risk and unlocks undo, snapshots, and concurrent reads:
+`Robot` is already a frozen dataclass — step 1 complete. Remaining steps to make the full design immutable:
 
-1. Make `Robot` a frozen dataclass; `Simulator.execute()` constructs a new `Robot` on each state change.
-2. `Simulator.execute()` returns a new `Simulator` instance rather than mutating self.
-3. Add `Simulator.undo() -> Simulator` (replay all-but-last command from initial state).
-4. Remove `reset()` — replay from empty history instead.
-5. Update CLI to rebind its `sim` variable on each command (already a one-liner swap).
+- [x] Make `Robot` a frozen dataclass; `Simulator.execute()` constructs a new `Robot` on each state change.
+- [ ] `Simulator.execute()` returns a new `Simulator` instance rather than mutating self.
+- [ ] Add `Simulator.undo() -> Simulator` (replay all-but-last command from initial state).
+- [ ] Remove `reset()` — replay from empty history instead.
+- [ ] Update CLI to rebind its `sim` variable on each command (already a one-liner swap).
 
 Public method names and exception types remain unchanged throughout.
 
@@ -180,8 +184,8 @@ Public method names and exception types remain unchanged throughout.
 
 ### Robustness
 
-- [ ] Validate that the start position is not surrounded by obstacles (robot can never move)
-- [ ] Guard `add_obstacle()` against placing an obstacle on the robot's current cell
+- [x] Validate that the start position is not surrounded by obstacles (`Simulator.__init__` and `reset()` raise `InvalidPositionError`)
+- [x] Guard `add_obstacle()` against placing on the robot's current cell or fully enclosing the robot (`Simulator.add_obstacle()` with atomic rollback)
 - [ ] Add `mypy` to CI and enforce `--strict` type checking throughout
 
 ### Testing
