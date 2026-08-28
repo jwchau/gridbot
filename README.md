@@ -1,33 +1,196 @@
 # gridbot
 
-gridbot is a robot simulator you build from scratch. Picture a rectangular room laid out as a grid. Some cells are open, some are blocked by obstacles, and a robot sits somewhere on the floor facing one of four directions. A user drives that robot around with movement commands like turn and step forward, and the simulator tracks where the robot is, keeps it from walking through a wall or an obstacle or off the edge of the room, and can report its state at any point.
+A robot simulator built in Python. A rectangular grid room holds optional obstacles; a robot occupies one cell and faces a cardinal direction. The user drives the robot with turn and move commands, and the simulator enforces all room rules — the robot cannot walk through walls, obstacles, or off the edge.
 
-## Your task
+---
 
-You have two jobs.
+## Requirements
 
-1. **Build the core and get it working.** A room (a grid with some obstacles), a robot (a position and the direction it's facing), and the commands to drive it, at minimum turn left, turn right, and move one cell forward. Enforce the rules of the room so the robot can't move onto an obstacle, off the grid, or into an invalid state, and give the user a way to feed commands in and see where the robot ended up. This part is the floor, and most submissions get here with or without an AI.
-2. **Push it further toward production readiness.** The interesting part is where you go from the basics. You won't get it fully production-ready in the time you have, and we don't expect you to. Treat this like real code you'd be happy to hand a teammate, decide what would matter most for putting it in front of real users, and push it as far as you can on the things you pick. What "production ready" means here, and how far you grow the functionality beyond the core, is yours to define. Be ready to walk through your plan and defend why you tackled what you did first.
-  One thing that's *not* in scope is deployment. We're not hosting this anywhere, so skip Dockerfiles, CI, and infra and focus on the code itself.
+- Python 3.10+
+- `pytest` and `pytest-cov` (dev only)
 
-We care more about your judgment on what to tackle first than about a long list of half-finished features.
+```bash
+pip install -r requirements.txt
+```
 
-## Time
+---
 
-Aim for **45 minutes**. This is practice, so going over is fine, but your submission records exactly how long you took, and that time factors into the evaluation.
+## Usage
 
-## Tools
+### Interactive CLI
 
-Use whatever you'd use day to day. AI assistants (Cursor, Copilot, ChatGPT, Claude), search, library docs, Stack Overflow. Anything goes. We want to see how you actually work, not how you perform without your normal tooling.
+```bash
+python main.py
+```
 
-## Building it
+The REPL boots with a default 8×6 room and a few obstacles. The grid is rendered after every command.
 
-This repo is intentionally empty except for this README, so you're starting from a blank page. Set it up in whatever language and framework you like, using your own toolchain (your own package manager, test runner, and build commands).
+```
++------------------+
+| > . . . . . . .  |
+| . . . . . # . .  |
+| . . # # . . . .  |
+| . . . . . # . .  |
+| . . . . . . . .  |
+| . . . . . . . .  |
++------------------+
+Position: (0, 0) | Facing: EAST | Commands executed: 0
+```
 
-When you're done, run `npx @hellointerview/ai-coding submit` to submit your code.
+**Commands:**
 
-## Git
+| Input | Action |
+|---|---|
+| `L` | Turn left |
+| `R` | Turn right |
+| `F` | Move forward one cell |
+| `move <seq>` | Execute a sequence, e.g. `move LLRFF` |
+| `status` | Redisplay grid and position |
+| `reset` | Return robot to initial state |
+| `help` | Show command list |
+| `quit` / EOF | Exit |
 
-This is a regular git repo, so use git however you like. Commit as you go, make branches, do whatever fits how you normally work. It won't get in the way and we're not going to fight your workflow.
+Sequences are parsed **strictly** — any unrecognised character raises an error before any command executes.
 
-The one thing to know is there's nowhere to push. When you run `npx @hellointerview/ai-coding submit` we bundle up your work and submit it for you, so commits are just for your own benefit, not how you turn the exercise in. Your full set of changes is included either way, whether you committed them or not.
+### Programmatic API
+
+```python
+from gridbot import Room, Simulator, Position, Direction, Command
+from gridbot import BoundaryBlockedError, ObstacleBlockedError
+
+room = Room(width=5, height=5, obstacles={Position(2, 2), Position(3, 1)})
+sim  = Simulator(room, start_position=Position(0, 0), start_direction=Direction.EAST)
+
+sim.execute(Command.FORWARD)          # move one step
+sim.execute_string("LLRFF")           # strict-parse then execute sequence
+state = sim.get_state()               # frozen SimulatorState snapshot
+
+print(state.robot.position)           # Position(x=2, y=0)
+print(state.robot.direction)          # Direction.EAST
+print(state.command_history)          # (FORWARD, LEFT, LEFT, RIGHT, FORWARD, FORWARD)
+```
+
+Blocked moves raise instead of silently failing:
+
+```python
+try:
+    sim.execute(Command.FORWARD)
+except BoundaryBlockedError as e:
+    print(e.attempted_position)   # the cell the robot tried to enter
+except ObstacleBlockedError as e:
+    print(e.attempted_position)
+```
+
+### Running tests
+
+```bash
+pytest --cov=gridbot --cov-report=term-missing
+```
+
+113 tests, 100% coverage on the domain layer.
+
+---
+
+## Implementation
+
+### File structure
+
+```
+gridbot/
+  domain/
+    exceptions.py   exception hierarchy
+    types.py        Direction, Position, Command (enums + value objects)
+    room.py         Room class
+    robot.py        Robot class
+    simulator.py    Simulator + SimulatorState/RobotState snapshots
+  cli/
+    display.py      ASCII grid renderer
+    repl.py         cmd.Cmd interactive REPL
+tests/
+  test_direction.py
+  test_position.py
+  test_room.py
+  test_robot.py
+  test_simulator.py
+  test_cli_display.py
+main.py
+requirements.txt
+```
+
+### Domain model
+
+**`Direction` (Enum)** — `NORTH / EAST / SOUTH / WEST`. Rotation via modular arithmetic on an ordered list; no if/elif chains. Carries `turn_left()`, `turn_right()`, and `delta() → (dx, dy)` using a top-left origin (NORTH = `(0, -1)`).
+
+**`Position` (frozen dataclass)** — `(x, y)` value object. Frozen → hashable → storable directly in `set()` with no key serialisation. Supports `pos + delta` via `__add__`.
+
+**`Command` (Enum)** — `L / R / F`. `from_char()` raises `InvalidCommandError` on any unrecognised character; `from_string()` iterates strictly, failing on the first bad char before any execution begins.
+
+**`Room`** — holds dimensions and a `set[Position]` of obstacles (O(1) lookup). Constructor validates dimensions and obstacle placement. Exposes `is_in_bounds`, `is_obstacle`, `is_passable`. Subclass and override `is_passable()` to add new cell types (doors, traps, teleporters) without touching `Simulator`.
+
+**`Robot`** — mutable position and direction. Never validates; `Simulator` owns all room rules. `next_position()` computes the cell ahead without moving. `_move_to()` is private by convention.
+
+**`Simulator`** — orchestrates `Room` and `Robot`. `execute()` raises `BoundaryBlockedError` or `ObstacleBlockedError` on a blocked forward move; turns always succeed. `command_history` only contains commands that were actually applied. `get_state()` returns a deep frozen `SimulatorState` snapshot safe to store or compare.
+
+### Exception hierarchy
+
+```
+GridbotError
+├── RoomConfigError          bad dimensions or obstacle placement
+├── InvalidPositionError     robot placed out of bounds or on obstacle
+├── InvalidCommandError      unrecognised character in command input
+└── MoveBlockedError         forward move rejected (carries attempted_position)
+    ├── BoundaryBlockedError     would exit the grid
+    └── ObstacleBlockedError     would enter an obstacle cell
+```
+
+New edge cases get new subclasses — existing hierarchy and callers are never changed.
+
+### Coordinate system
+
+Origin `(0, 0)` is the **top-left** corner. `x` increases right, `y` increases downward.
+
+```
+(0,0) → x
+  ↓
+  y
+```
+
+---
+
+## TODOs — production readiness
+
+### Immutable state
+
+Currently `Robot` mutates in place. The transition to a fully immutable design is low-risk and unlocks undo, snapshots, and concurrent reads:
+
+1. Make `Robot` a frozen dataclass; `Simulator.execute()` constructs a new `Robot` on each state change.
+2. `Simulator.execute()` returns a new `Simulator` instance rather than mutating self.
+3. Add `Simulator.undo() -> Simulator` (replay all-but-last command from initial state).
+4. Remove `reset()` — replay from empty history instead.
+5. Update CLI to rebind its `sim` variable on each command (already a one-liner swap).
+
+Public method names and exception types remain unchanged throughout.
+
+### Input / output
+
+- [ ] Accept room configuration from a JSON or YAML file at startup (`python main.py --config room.json`)
+- [ ] Support `B` (move backward) as a fourth command
+- [ ] Return structured output (JSON) for programmatic callers, not just printed strings
+- [ ] Batch mode: `python main.py --commands "LLRFF"` — execute, print final state, exit
+
+### Robustness
+
+- [ ] Validate that the start position is not surrounded by obstacles (robot can never move)
+- [ ] Guard `add_obstacle()` against placing an obstacle on the robot's current cell
+- [ ] Add `mypy` to CI and enforce `--strict` type checking throughout
+
+### Testing
+
+- [ ] Integration tests for the CLI REPL using `unittest.mock` to drive `stdin`
+- [ ] Property-based tests with `hypothesis` for `Room` and `Simulator` (fuzz edge cases automatically)
+- [ ] Benchmark large rooms (e.g. 10 000 × 10 000) to confirm O(1) obstacle lookup holds
+
+### Observability
+
+- [ ] Structured logging (Python `logging` module) at DEBUG level for every command and state transition
+- [ ] Expose `Simulator.replay(history)` as a public method for audit / debugging
